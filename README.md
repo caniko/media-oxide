@@ -6,30 +6,26 @@
 
 <!-- simit:badges:end -->
 
-Immich media transcoding pipeline for replacing original assets with modern
-encodes: JPEG XL for images and AV1/Opus MP4 for videos.
+Immich media transcoding pipeline that replaces original assets with JPEG XL
+images and AV1/Opus MP4 videos.
 
-The workspace hosts `media-oxide`, a crate of shared media format helpers, plus
-the Immich converter that uses it. The converter's crate, binary, NixOS module,
-and flake output names are unchanged for existing deployments.
-
-The workspace is split into small crates so the media helpers, Immich API
-backend, pipeline orchestration, and codec implementations can evolve
-independently. The CLI crate wires those pieces together for one-shot
-conversion, polling daemon mode, and a small webhook listener.
+The workspace hosts `media-oxide` (shared media format helpers) and the Immich
+converter built on it. Small crates isolate the helpers, Immich API backend,
+pipeline orchestration, and codecs so each evolves independently. The CLI crate
+wires them together for one-shot conversion, polling daemon mode, and a small
+webhook listener. The converter keeps its crate, binary, NixOS module, and flake
+output names unchanged for existing deployments.
 
 ## Status
 
-This project is early-stage software. The default CLI mode is deliberately
-conservative: `run` and `watch` default to dry-run discovery, so they log the
-assets that would be handled without transcoding, uploading, or deleting
-anything.
+Early-stage software. `run` and `watch` default to dry-run discovery, logging
+candidate assets without transcoding, uploading, or deleting anything.
 
-When dry-run is disabled, the sink lifecycle is:
+With dry-run disabled, the sink lifecycle is:
 
 1. upload the transcoded asset to Immich,
 2. copy selected metadata from the original,
-3. verify that the new asset is readable,
+3. verify the new asset is readable,
 4. delete the original asset through the Immich API.
 
 Use a test Immich library or a fresh backup before processing irreplaceable
@@ -46,18 +42,17 @@ media.
 | `rs-immicher-oxide-codec-jxl` | JPEG XL image transcoder via libjxl's `cjxl` |
 | `rs-immicher-oxide-codec-av1` | SVT-AV1 video transcoder via the `ffmpeg` CLI |
 
-The repository also exports a NixOS module at
-`nixosModules.immich-convert-originals`.
+Also exports the `nixosModules.immich-convert-originals` NixOS module.
 
 ## Requirements
 
-- Rust 1.93 or newer.
+- Rust 1.93+.
 - Immich server URL and API key.
 - Native build dependencies from the flake: OpenSSL, Clang, pkg-config, and mold.
-- `cjxl` (libjxl) and an `ffmpeg`/`ffprobe` with libsvtav1 and libvmaf on
-  `PATH`; the flake package wraps both in.
+- `cjxl` (libjxl) and `ffmpeg`/`ffprobe` with libsvtav1 and libvmaf on `PATH`
+  (wrapped by the flake package).
 
-The easiest development environment is the Nix shell:
+For the easiest development setup:
 
 ```sh
 nix develop
@@ -80,15 +75,14 @@ cargo fmt --check
 
 ## CLI Usage
 
-The CLI reads `IMMICH_URL` and `IMMICH_API_KEY`, or the same values can be
-passed as flags.
+Set `IMMICH_URL` and `IMMICH_API_KEY`, or pass their values as CLI flags:
 
 ```sh
 export IMMICH_URL="http://localhost:2283/api"
 export IMMICH_API_KEY="..."
 ```
 
-Discover assets without changing Immich. This is the default write mode:
+Discover assets without changing Immich (default write mode):
 
 ```sh
 rs-immicher-oxide run
@@ -114,9 +108,9 @@ rs-immicher-oxide run \
 ```
 
 `upload-only` uploads replacements, copies supported metadata, verifies the new
-asset through the Immich API, and leaves originals untouched. `trash-original`
-is the only mode that moves originals to Immich trash after verification. The
-CLI does not expose force-delete.
+asset through the Immich API, and leaves originals untouched. Only
+`trash-original` moves originals to Immich trash after verification; the CLI
+does not expose force-delete.
 
 Tune codecs:
 
@@ -130,14 +124,12 @@ Poll for newly discoverable assets:
 rs-immicher-oxide watch --interval 5min
 ```
 
-Run the webhook listener:
+Run the webhook listener (dry-run only until single-asset webhook processing is
+implemented):
 
 ```sh
 rs-immicher-oxide serve --bind 0.0.0.0:8088
 ```
-
-Webhook mode is dry-run only until single-asset webhook processing is
-implemented.
 
 `RUST_LOG` controls tracing output:
 
@@ -147,42 +139,38 @@ RUST_LOG=debug rs-immicher-oxide run
 
 ## Supported Media Paths
 
-Only assets owned by the API key's user are converted. Live-photo stills and
-their hidden motion parts are left untouched so the pairing survives.
+The pipeline converts only assets owned by the API key's user and skips
+live-photo stills and their hidden motion parts so pairings survive.
 
-Images: JPEG and PNG are encoded by libjxl's `cjxl` at butteraugli distance
-1.0 (visually lossless). `cjxl` carries Exif, XMP, and ICC data and the
-orientation, so dates, GPS, camera data, colour, and rotation survive. HEIC,
-AVIF, WebP, GIF, TIFF, and RAW are left alone: they are already efficient,
-cannot be read by `cjxl`, or carry gain maps, depth, or animation.
-
-Videos: H.264, HEVC, and VP9 are encoded by `ffmpeg` with SVT-AV1 at 10-bit
-and the perceptual (VQ) tune. The first encode uses CRF 28 (`--video-crf`). If
-it scores below the VMAF floor, it is retried at CRF 24 and then 20, so each
-video gets the smallest file that still passes. Every frame and its timestamp
-are kept, so variable-frame-rate phone clips stay in sync and are scored frame
-for frame. Creation time and the
-Apple location/make/model keys are kept; the display rotation is applied to the
-pixels. Audio becomes 192 kb/s Opus. Sources already in AV1 are kept.
-
-Every replacement must be at most 90% of the original's size. Every video
-encode is scored with VMAF against its source, frame for frame. It must reach a
-mean of 95 (`--video-min-vmaf`), and both its worst 1% of frames and its worst
-second of playback must reach 90. Both files must decode without errors and
-have the same number of frames. HDR (PQ/HLG) videos are kept as they are.
-An original that fails either check, or that the encoder cannot read, is kept
-and recorded in the state file so it is not retried.
-
-After upload, Immich's `PUT /assets/copy` moves albums, shared links, stacks,
-favorite state, and the XMP sidecar (user edits) to the replacement; archive
-visibility, description, and rating are set too. Faces are detected afresh.
+- **Images:** libjxl's `cjxl` encodes JPEG and PNG at butteraugli distance 1.0
+  (visually lossless), carrying Exif, XMP, ICC, and orientation so dates, GPS,
+  camera data, colour, and rotation survive. HEIC, AVIF, WebP, GIF, TIFF, and
+  RAW are skipped (already efficient, unreadable by `cjxl`, or carrying gain
+  maps, depth, or animation).
+- **Videos:** `ffmpeg` encodes H.264, HEVC, and VP9 with 10-bit SVT-AV1 using
+  the perceptual (VQ) tune and 192 kb/s Opus audio. Encoding starts at CRF 28
+  (`--video-crf`) and retries at CRF 24 then 20 if it misses the VMAF floor,
+  yielding the smallest file that passes. Every frame and timestamp is kept so
+  variable-frame-rate phone clips stay in sync and are scored frame for frame;
+  creation time and Apple location/make/model keys are preserved, and display
+  rotation is applied to the pixels. Existing AV1 and HDR (PQ/HLG) videos are
+  kept untouched.
+- **Verification:** Every replacement must be at most 90% of the original's
+  size. Video encodes are scored frame for frame with VMAF against their source
+  and must reach a mean of 95 (`--video-min-vmaf`) plus at least 90 for both
+  the worst 1% of frames and the worst second of playback; both files must
+  decode without errors and have the same frame count. An original that fails
+  either check or cannot be read by the encoder is kept and recorded in the
+  state file so it is not retried.
+- **Metadata:** After upload, Immich's `PUT /assets/copy` moves albums, shared
+  links, stacks, favorite state, and the XMP sidecar (user edits) to the
+  replacement; archive visibility, description, and rating are set too. Faces
+  are detected afresh.
 
 ## NixOS Module
 
-The flake provides `nixosModules.immich-convert-originals`, which configures a
-systemd service around `rs-immicher-oxide watch`.
-
-Example:
+`nixosModules.immich-convert-originals` configures a systemd service around
+`rs-immicher-oxide watch`:
 
 ```nix
 {
@@ -212,24 +200,24 @@ Example:
 }
 ```
 
-The secret file is consumed as a systemd `EnvironmentFile`, so it must define
-the API key in environment-file syntax:
+The secret file is loaded as a systemd `EnvironmentFile` and must define
+`IMMICH_API_KEY` in environment-file syntax:
 
 ```sh
 IMMICH_API_KEY=...
 ```
 
-Before switching a production system from `dry-run` to `upload-only`, create
-and validate a fresh Immich PostgreSQL dump plus a readonly btrfs snapshot of
-the media location. If either artifact is missing, do not run production writes.
+Before switching production from `dry-run` to `upload-only`, create and
+validate a fresh Immich PostgreSQL dump and a readonly btrfs snapshot of the
+media location. Do not run production writes if either artifact is missing.
 
 ## Repository Maintenance
 
-CI and publish workflows are generated by `simit` for GitHub Actions. The
-repository uses Nix-backed CI on `ubuntu-24.04` for each workspace crate and
-requires signed, exact-version tags for publication.
+`simit` generates the GitHub Actions CI and publish workflows. The repository
+runs Nix-backed CI on `ubuntu-24.04` per workspace crate and requires signed,
+exact-version tags to publish.
 
-Useful checks:
+Checks:
 
 ```sh
 simit init ci --platform github --check --diff
