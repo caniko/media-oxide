@@ -166,10 +166,12 @@ live-photo stills and their hidden motion parts so pairings survive.
   decode without errors and have the same frame count. An original that fails
   either check or cannot be read by the encoder is kept; when `--state-path` is
   configured, it is recorded in the state file so it is not retried.
-- **Metadata:** After upload, Immich's `PUT /assets/copy` copies albums, shared
-  links, stacks, favorite state, and the XMP sidecar (user edits) to the
-  replacement; archive visibility, description, and rating are set too. Faces
-  are detected afresh.
+- **Metadata:** Discovery excludes stacked assets (`with_stacked: false`) and
+  skips assets marked edited in Immich (such as crops or rotations), as well as
+  hidden/live-photo assets. For processed assets, after upload Immich's
+  `PUT /assets/copy` copies albums, shared links, favorite state, and XMP
+  sidecar metadata to the replacement; archive visibility, description, and
+  rating are set too. Faces are detected afresh.
 
 ## NixOS Module
 
@@ -204,12 +206,9 @@ live-photo stills and their hidden motion parts so pairings survive.
 }
 ```
 
-The secret file is loaded as a systemd `EnvironmentFile` and must define
-`IMMICH_API_KEY` in environment-file syntax:
-
-```sh
-IMMICH_API_KEY=...
-```
+The module passes `apiKeyFile` to the CLI via `--api-key-file`; the file must
+contain only the raw Immich API key (leading/trailing whitespace is trimmed),
+not `KEY=value` environment-file syntax.
 
 Before switching production from `dry-run` to `upload-only`, create and
 validate a fresh Immich PostgreSQL dump and a readonly btrfs snapshot of the
