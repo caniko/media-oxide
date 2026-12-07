@@ -21,12 +21,14 @@ output names unchanged for existing deployments.
 Early-stage software. `run` and `watch` default to dry-run discovery, logging
 candidate assets without transcoding, uploading, or deleting anything.
 
-With dry-run disabled, the sink lifecycle is:
+With dry-run disabled, both write modes:
 
 1. upload the transcoded asset to Immich,
 2. copy selected metadata from the original,
-3. verify the new asset is readable,
-4. delete the original asset through the Immich API.
+3. verify the new asset is readable;
+
+only `trash-original` then moves the original asset to Immich trash through the
+Immich API (`upload-only` leaves the original in place).
 
 Use a test Immich library or a fresh backup before processing irreplaceable
 media.
@@ -148,21 +150,23 @@ live-photo stills and their hidden motion parts so pairings survive.
   RAW are skipped (already efficient, unreadable by `cjxl`, or carrying gain
   maps, depth, or animation).
 - **Videos:** `ffmpeg` encodes H.264, HEVC, and VP9 with 10-bit SVT-AV1 using
-  the perceptual (VQ) tune and 192 kb/s Opus audio. Encoding starts at CRF 28
-  (`--video-crf`) and retries at CRF 24 then 20 if it misses the VMAF floor,
-  yielding the smallest file that passes. Every frame and timestamp is kept so
+  the perceptual (VQ) tune and 192 kb/s Opus audio. By default, encoding starts
+  at CRF 28 (`--video-crf`) and retries by stepping down 4 up to twice (24,
+  then 20 by default) if it misses the VMAF floor, yielding the smallest file
+  that passes. Every frame and timestamp is kept so
   variable-frame-rate phone clips stay in sync and are scored frame for frame;
   creation time and Apple location/make/model keys are preserved, and display
   rotation is applied to the pixels. Existing AV1 and HDR (PQ/HLG) videos are
   kept untouched.
 - **Verification:** Every replacement must be at most 90% of the original's
   size. Video encodes are scored frame for frame with VMAF against their source
-  and must reach a mean of 95 (`--video-min-vmaf`) plus at least 90 for both
+  and must reach the configured mean threshold (default 95 via
+  `--video-min-vmaf`) plus five points below that mean (default 90) for both
   the worst 1% of frames and the worst second of playback; both files must
   decode without errors and have the same frame count. An original that fails
-  either check or cannot be read by the encoder is kept and recorded in the
-  state file so it is not retried.
-- **Metadata:** After upload, Immich's `PUT /assets/copy` moves albums, shared
+  either check or cannot be read by the encoder is kept; when `--state-path` is
+  configured, it is recorded in the state file so it is not retried.
+- **Metadata:** After upload, Immich's `PUT /assets/copy` copies albums, shared
   links, stacks, favorite state, and the XMP sidecar (user edits) to the
   replacement; archive visibility, description, and rating are set too. Faces
   are detected afresh.
